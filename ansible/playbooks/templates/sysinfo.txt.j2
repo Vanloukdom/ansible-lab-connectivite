@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# Généré par playbook_sysinfo.yml — ne pas modifier à la main
+
+{% for host in ansible_play_hosts_all | sort %}
+{% set h = hostvars[host] %}
+========================================
+Machine      : {{ host }}
+OS & version : {{ h.ansible_facts.distribution }} {{ h.ansible_facts.distribution_version }}
+RAM          : {{ h.ansible_facts.memtotal_mb }} Mo
+Tag          : {{ h.sysinfo_tag }}
+{% endfor %}
+========================================

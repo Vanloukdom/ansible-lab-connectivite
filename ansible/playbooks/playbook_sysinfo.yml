@@ -1,0 +1,44 @@
+---
+# =============================================================================
+# playbook_sysinfo.yml — Collecte des informations système de chaque machine
+#                        et génération d'un fichier local sysinfo.txt sur vm-admin
+#
+#   ansible-playbook playbooks/playbook_sysinfo.yml
+#   ansible-playbook playbooks/playbook_sysinfo.yml -e machine_tag=lab   # force le tag partout
+# =============================================================================
+
+- name: Collecter les informations système
+  hosts: all
+  gather_facts: yes          # collecte automatique des facts (OS, RAM, CPU…)
+
+  tasks:
+    # machine_tag vaut "generic" s'il n'est défini nulle part (inventaire, -e…).
+    #
+    # Piège évité : écrire `vars: { machine_tag: "{{ machine_tag | default('generic') }}" }`
+    # au niveau du play provoque une boucle récursive. Et `vars: { machine_tag: generic }`
+    # écraserait la valeur de l'inventaire, car les vars de play sont prioritaires
+    # sur les variables d'inventaire. On passe donc par une variable intermédiaire.
+    - name: Définir le tag de la machine (défaut « generic »)
+      ansible.builtin.set_fact:
+        sysinfo_tag: "{{ machine_tag | default('generic') }}"
+
+    - name: Afficher les informations collectées
+      ansible.builtin.debug:
+        msg:
+          - "Machine      : {{ inventory_hostname }}"
+          - "OS & version : {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+          - "RAM          : {{ ansible_facts.memtotal_mb }} Mo"
+          - "Tag          : {{ sysinfo_tag }}"
+
+    - name: Générer le fichier local sysinfo.txt (sur vm-admin)
+      ansible.builtin.template:
+        src: sysinfo.txt.j2            # cherché automatiquement dans playbooks/templates/
+        dest: "{{ playbook_dir }}/../reports/sysinfo.txt"
+        mode: "0644"
+      delegate_to: localhost           # écrit sur le control node, pas sur les cibles
+      run_once: true                   # un seul fichier pour toutes les machines
+
+    - name: Indiquer l'emplacement du fichier
+      ansible.builtin.debug:
+        msg: "Fichier généré : {{ (playbook_dir ~ '/../reports/sysinfo.txt') | realpath }}"
+      run_once: true

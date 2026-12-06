@@ -1,0 +1,74 @@
+---
+# =============================================================================
+# playbook_cibles.yml — Actions différentes selon la machine ciblée
+#
+#   - nginx installé uniquement sur vm-applications   (groupe applications)
+#   - utilisateur backup uniquement sur vm-databases  (groupe databases)
+#   - message de debug uniquement sur vm-admin        (groupe admin)
+#
+# Principe : un fichier, trois plays. Chaque play cible un groupe de
+# l'inventaire avec `hosts:`. C'est la façon la plus lisible de restreindre
+# des tâches à certaines machines.
+#
+#   ansible-playbook playbooks/playbook_cibles.yml
+#   ansible-playbook playbooks/playbook_cibles.yml --list-hosts   # qui fait quoi ?
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+- name: Serveur d'applications — installer nginx
+  hosts: applications
+  become: true
+
+  tasks:
+    - name: Installer nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Démarrer nginx et l'activer au démarrage
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
+
+    - name: Vérifier que nginx répond en HTTP (test lancé depuis vm-admin)
+      ansible.builtin.uri:
+        url: "http://{{ inventory_hostname }}/"
+        status_code: 200
+      delegate_to: localhost
+      become: false
+
+# -----------------------------------------------------------------------------
+- name: Serveur de bases de données — créer l'utilisateur backup
+  hosts: databases
+  become: true
+
+  tasks:
+    # Attention : sur Debian/Ubuntu, un compte système « backup » (uid 34)
+    # existe déjà par défaut. On le garantit présent et on le marque avec un
+    # commentaire (GECOS) pour prouver qu'Ansible ne l'a géré que sur cette machine.
+    - name: Garantir la présence de l'utilisateur backup
+      ansible.builtin.user:
+        name: backup
+        comment: "Compte de sauvegarde - géré par Ansible"
+        state: present
+      register: backup_user
+
+    - name: Afficher les informations du compte
+      ansible.builtin.debug:
+        msg: "Utilisateur {{ backup_user.name }} : uid={{ backup_user.uid }}, home={{ backup_user.home }}"
+
+# -----------------------------------------------------------------------------
+- name: Machine d'administration — message de debug
+  hosts: admin
+  gather_facts: false
+
+  tasks:
+    - name: Afficher un message uniquement sur vm-admin
+      ansible.builtin.debug:
+        msg: >-
+          Bonjour depuis {{ inventory_hostname }} : je suis le control node.
+          nginx a été ciblé sur {{ groups['applications'] | join(', ') }},
+          l'utilisateur backup sur {{ groups['databases'] | join(', ') }}.

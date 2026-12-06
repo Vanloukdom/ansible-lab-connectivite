@@ -1,0 +1,68 @@
+---
+# =============================================================================
+# playbook_setup.yml — Préparation initiale des serveurs cibles
+#
+#   - Création du dossier /opt/startup
+#   - Copie de demo.txt (permissions 0600)
+#   - Installation du paquet htop
+#
+#   ansible-playbook playbooks/playbook_setup.yml
+#   ansible-playbook playbooks/playbook_setup.yml --check --diff   # simulation
+# =============================================================================
+
+- name: Préparer les serveurs cibles
+  hosts: targets
+  become: true          # équivalent de « become: yes » — exécution en root via sudo
+
+  vars:
+    startup_dir: /opt/startup
+
+  tasks:
+    - name: Créer le dossier {{ startup_dir }}
+      ansible.builtin.file:
+        path: "{{ startup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Copier demo.txt dans {{ startup_dir }}
+      ansible.builtin.copy:
+        src: demo.txt               # cherché automatiquement dans playbooks/files/
+        dest: "{{ startup_dir }}/demo.txt"
+        owner: root
+        group: root
+        mode: "0600"                # lecture/écriture pour root uniquement
+
+    - name: Installer htop
+      ansible.builtin.apt:
+        name: htop
+        state: present
+        update_cache: true
+        cache_valid_time: 3600      # ne rafraîchit le cache apt que s'il a plus d'1 h
+
+    # ---------------------------------------------------------------------------
+    # Vérifications : le playbook prouve lui-même que le résultat est conforme
+    # ---------------------------------------------------------------------------
+    - name: Lire les métadonnées de demo.txt
+      ansible.builtin.stat:
+        path: "{{ startup_dir }}/demo.txt"
+      register: demo_file
+
+    - name: Vérifier le fichier et ses permissions
+      ansible.builtin.assert:
+        that:
+          - demo_file.stat.exists
+          - demo_file.stat.mode == "0600"
+          - demo_file.stat.pw_name == "root"
+        success_msg: "demo.txt présent, propriétaire root, permissions 0600"
+        fail_msg: "demo.txt absent ou permissions incorrectes"
+
+    - name: Vérifier que htop est installé
+      ansible.builtin.command: htop --version
+      register: htop_version
+      changed_when: false
+
+    - name: Afficher la version de htop
+      ansible.builtin.debug:
+        msg: "{{ htop_version.stdout_lines | first }}"
