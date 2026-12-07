@@ -1,0 +1,4 @@
+---
+# Variables du groupe [applications] — chargées automatiquement par Ansible
+# (dossier group_vars/ placé à côté de l'inventaire)
+nginx_env: developpement

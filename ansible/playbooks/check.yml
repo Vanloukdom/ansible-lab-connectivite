@@ -1,0 +1,94 @@
+---
+# =============================================================================
+# check.yml — Vérifie la connectivité depuis vm-admin et compare les cibles
+#
+#   ansible-playbook playbooks/check.yml
+# =============================================================================
+
+- name: Vérifier la connectivité et collecter les informations
+  hosts: all
+  gather_facts: true
+
+  tasks:
+    - name: Tester la connexion (SSH + Python)
+      ansible.builtin.ping:
+
+    - name: Exécuter hostname
+      ansible.builtin.command: hostname
+      register: r_hostname
+      changed_when: false
+
+    - name: Exécuter whoami
+      ansible.builtin.command: whoami
+      register: r_whoami
+      changed_when: false
+
+    - name: Exécuter uptime
+      ansible.builtin.command: uptime -p
+      register: r_uptime
+      changed_when: false
+
+    - name: Mémoriser les résultats pour le rapport
+      ansible.builtin.set_fact:
+        lab_hostname: "{{ r_hostname.stdout }}"
+        lab_whoami: "{{ r_whoami.stdout }}"
+        lab_uptime: "{{ r_uptime.stdout }}"
+
+    - name: Afficher le résumé par machine
+      ansible.builtin.debug:
+        msg:
+          - "hostname   : {{ lab_hostname }}"
+          - "whoami     : {{ lab_whoami }}"
+          - "uptime     : {{ lab_uptime }}"
+          - "OS         : {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+          - "vCPU       : {{ ansible_facts.processor_vcpus }}"
+          - "RAM totale : {{ ansible_facts.memtotal_mb }} Mo"
+          - "RAM libre  : {{ ansible_facts.memfree_mb }} Mo"
+
+- name: Comparer vm-applications et vm-databases
+  hosts: admin
+  gather_facts: false
+
+  tasks:
+    - name: Afficher le tableau comparatif
+      ansible.builtin.debug:
+        msg: >-
+          {{ item }} | vCPU={{ hostvars[item].ansible_facts.processor_vcpus }}
+          | RAM={{ hostvars[item].ansible_facts.memtotal_mb }} Mo
+          | RAM libre={{ hostvars[item].ansible_facts.memfree_mb }} Mo
+      loop: "{{ groups['targets'] }}"
+
+    - name: Générer le rapport Markdown
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/../reports/comparaison.md"
+        mode: "0644"
+        content: |
+          # Rapport de comparaison des cibles
+
+          Généré par Ansible depuis `{{ inventory_hostname }}` le {{ now(fmt='%d/%m/%Y à %H:%M') }}.
+
+          ## Connectivité
+
+          | Hôte | hostname | whoami | uptime |
+          |---|---|---|---|
+          {% for h in groups['all'] %}
+          | {{ h }} | {{ hostvars[h].lab_hostname }} | {{ hostvars[h].lab_whoami }} | {{ hostvars[h].lab_uptime }} |
+          {% endfor %}
+
+          ## Ressources des cibles
+
+          | Critère | {% for h in groups['targets'] %}{{ h }} | {% endfor %}
+
+          |---|{% for h in groups['targets'] %}---|{% endfor %}
+
+          | vCPU | {% for h in groups['targets'] %}{{ hostvars[h].ansible_facts.processor_vcpus }} | {% endfor %}
+
+          | RAM totale (Mo) | {% for h in groups['targets'] %}{{ hostvars[h].ansible_facts.memtotal_mb }} | {% endfor %}
+
+          | RAM libre (Mo) | {% for h in groups['targets'] %}{{ hostvars[h].ansible_facts.memfree_mb }} | {% endfor %}
+
+          | OS | {% for h in groups['targets'] %}{{ hostvars[h].ansible_facts.distribution }} {{ hostvars[h].ansible_facts.distribution_version }} | {% endfor %}
+
+    - name: Indiquer l'emplacement du rapport
+      ansible.builtin.debug:
+        msg: "Rapport généré : {{ (playbook_dir ~ '/../reports/comparaison.md') | realpath }}"

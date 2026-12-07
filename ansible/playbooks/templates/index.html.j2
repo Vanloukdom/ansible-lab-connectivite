@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- {{ ansible_managed }} -->
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ inventory_hostname }} — {{ nginx_env }}</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0;
+           display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+    .card { background: #1e293b; border-radius: 12px; padding: 2.5rem 3rem; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+    h1 { margin-top: 0; color: #38bdf8; }
+    table { border-collapse: collapse; }
+    td { padding: .4rem 1.2rem .4rem 0; }
+    td:first-child { color: #94a3b8; }
+    .env { display: inline-block; padding: .15rem .6rem; border-radius: 999px; background: #16a34a; color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Bienvenue sur {{ inventory_hostname }}</h1>
+    <table>
+      <tr><td>Machine</td><td><strong>{{ inventory_hostname }}</strong></td></tr>
+      <tr><td>Environnement</td><td><span class="env">{{ nginx_env }}</span></td></tr>
+      <tr><td>Système</td><td>{{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}</td></tr>
+      <tr><td>Adresse IP</td><td>{{ ansible_facts.default_ipv4.address | default('inconnue') }}</td></tr>
+    </table>
+    <p><small>Page générée par Ansible (playbook_nginx.yml)</small></p>
+  </div>
+</body>
+</html>

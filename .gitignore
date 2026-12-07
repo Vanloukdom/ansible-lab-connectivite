@@ -1,0 +1,23 @@
+# Rapports générés automatiquement (régénérables avec `make check`)
+ansible/reports/*
+!ansible/reports/.gitkeep
+
+# Ansible
+*.retry
+.vault_pass*
+*.vault
+
+# Clés SSH générées par playbook_users.yml (propres à chaque lab, jamais versionnées)
+ansible/keys/*
+!ansible/keys/.gitkeep
+
+# Secrets — ne jamais versionner de clé privée
+id_rsa*
+id_ed25519*
+*.pem
+
+# Éditeurs / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

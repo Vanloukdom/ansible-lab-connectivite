@@ -1,0 +1,126 @@
+---
+# =============================================================================
+# playbook_nginx.yml — Nginx + page d'accueil dynamique sur vm-applications
+#
+#   1. Installer nginx
+#   2. Sauvegarder l'ancienne page d'accueil en /var/www/html/index.html.bak
+#   3. Générer /var/www/html/index.html depuis templates/index.html.j2
+#      (affiche inventory_hostname et nginx_env)
+#   4. Redémarrer nginx uniquement si la page a changé (handler)
+#   5. Vérifier en HTTP depuis vm-admin
+#
+#   ansible-playbook playbooks/playbook_nginx.yml
+#   ansible-playbook playbooks/playbook_nginx.yml -e nginx_env=recette
+# =============================================================================
+
+- name: Déployer nginx et une page d'accueil dynamique
+  hosts: applications
+  become: true
+  gather_facts: true            # nécessaire pour l'OS et l'IP affichés dans la page
+
+  vars:
+    web_root: /var/www/html
+    index_file: "{{ web_root }}/index.html"
+    backup_file: "{{ web_root }}/index.html.bak"
+
+  tasks:
+    # -------------------------------------------------------------------------
+    # 1. Installation
+    # -------------------------------------------------------------------------
+    - name: Installer nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      register: nginx_pkg
+
+    # En mode --check, nginx n'est pas réellement installé : /var/www/html et le
+    # service n'existent pas encore, les tâches suivantes échoueraient.
+    # On arrête proprement la simulation pour cette machine.
+    - name: Arrêter la simulation si nginx n'est pas encore installé
+      ansible.builtin.meta: end_host
+      when: ansible_check_mode and nginx_pkg is changed
+
+    - name: Démarrer nginx et l'activer au démarrage
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
+
+    # -------------------------------------------------------------------------
+    # 2. Sauvegarde de l'ancienne page d'accueil
+    #
+    # Piège Ubuntu : la page par défaut de nginx s'appelle index.nginx-debian.html,
+    # pas index.html. nginx sert le premier fichier qui existe dans l'ordre :
+    # index.html, index.htm, index.nginx-debian.html.
+    # On sauvegarde donc la page réellement servie avant notre déploiement.
+    # -------------------------------------------------------------------------
+    - name: Rechercher la page d'accueil actuelle
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ index_file }}"
+        - "{{ web_root }}/index.nginx-debian.html"
+      register: candidates
+
+    - name: Déterminer le fichier à sauvegarder
+      ansible.builtin.set_fact:
+        current_page: "{{ (candidates.results | selectattr('stat.exists') | map(attribute='item') | list + [''])[0] }}"
+
+    - name: Sauvegarder l'ancienne page en index.html.bak
+      ansible.builtin.copy:
+        src: "{{ current_page }}"
+        dest: "{{ backup_file }}"
+        remote_src: true          # copie sur la machine cible, pas depuis vm-admin
+        force: false              # ne jamais écraser : on garde l'ORIGINAL d'origine
+        mode: "0644"
+      when: current_page | length > 0
+
+    # -------------------------------------------------------------------------
+    # 3. Page d'accueil générée par template
+    # -------------------------------------------------------------------------
+    - name: Générer index.html depuis le template
+      ansible.builtin.template:
+        src: index.html.j2        # cherché automatiquement dans playbooks/templates/
+        dest: "{{ index_file }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Redémarrer nginx    # déclenché uniquement si le fichier change
+
+    - name: Appliquer immédiatement les handlers en attente
+      ansible.builtin.meta: flush_handlers
+
+    # -------------------------------------------------------------------------
+    # 4. Vérification HTTP depuis vm-admin (ignorée en mode --check : en
+    #    simulation, la nouvelle page n'est pas réellement déployée)
+    # -------------------------------------------------------------------------
+    - name: Vérifier la page servie (ignoré en mode --check)
+      when: not ansible_check_mode
+      block:
+        - name: Récupérer la page d'accueil en HTTP
+          ansible.builtin.uri:
+            url: "http://{{ inventory_hostname }}/"
+            return_content: true
+          register: homepage
+          delegate_to: localhost
+          become: false
+
+        - name: Vérifier le contenu de la page
+          ansible.builtin.assert:
+            that:
+              - inventory_hostname in homepage.content
+              - nginx_env in homepage.content
+            success_msg: "La page affiche bien « {{ inventory_hostname }} » et l'environnement « {{ nginx_env }} »"
+            fail_msg: "La page servie ne contient pas les informations attendues"
+
+  handlers:
+    # Un handler ne s'exécute que si une tâche qui le notifie renvoie « changed ».
+    # « restarted » : arrêt puis démarrage complet (demandé par le TP).
+    # En production, on préfère souvent « reloaded » : nginx relit sa configuration
+    # sans couper les connexions en cours.
+    - name: Redémarrer nginx
+      ansible.builtin.service:
+        name: nginx
+        state: restarted

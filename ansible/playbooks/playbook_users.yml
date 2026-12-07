@@ -1,0 +1,130 @@
+---
+# =============================================================================
+# playbook_users.yml — Utilisateurs de service, groupes et clés SSH dédiées
+#
+#   deploy      sur vm-applications  (groupe deploy)
+#   monitoring  sur vm-admin         (groupe monitoring)
+#   backup      sur vm-databases     (groupe backup)
+#
+# Chaque utilisateur possède sa propre paire de clés SSH, générée dans keys/
+# sur vm-admin. Seule la clé publique est déposée sur la machine cible.
+#
+#   ansible-playbook playbooks/playbook_users.yml
+#
+# Prérequis : la collection ansible.posix (incluse dans le paquet apt « ansible »)
+#   ansible-galaxy collection list ansible.posix
+# =============================================================================
+
+- name: Créer les utilisateurs de service et leurs clés SSH
+  hosts: all
+  become: true
+
+  # ---------------------------------------------------------------------------
+  # Bloc des variables : toute la configuration des utilisateurs est ici
+  # ---------------------------------------------------------------------------
+  vars:
+    keys_dir: "{{ playbook_dir }}/../keys"
+    lab_users:
+      - name: deploy
+        group: deploy
+        host: vm-applications
+        comment: "Compte de déploiement applicatif"
+      - name: monitoring
+        group: monitoring
+        host: vm-admin
+        comment: "Compte de supervision"
+      - name: backup
+        group: backup
+        host: vm-databases
+        comment: "Compte de sauvegarde - géré par Ansible"
+
+  tasks:
+    # -------------------------------------------------------------------------
+    # 1. Clés SSH : générées une seule fois, en local sur vm-admin
+    # -------------------------------------------------------------------------
+    - name: Créer le dossier keys/ (local, sur vm-admin)
+      ansible.builtin.file:
+        path: "{{ keys_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      run_once: true
+      become: false
+
+    - name: Générer une paire de clés ed25519 par utilisateur
+      ansible.builtin.command:
+        cmd: ssh-keygen -t ed25519 -N "" -C "{{ item.name }}@{{ item.host }}" -f "{{ keys_dir }}/{{ item.name }}"
+        creates: "{{ keys_dir }}/{{ item.name }}"     # idempotence : rien si la clé existe
+      loop: "{{ lab_users }}"
+      loop_control:
+        label: "{{ item.name }}"
+      delegate_to: localhost
+      run_once: true
+      become: false
+
+    # -------------------------------------------------------------------------
+    # 2. Sélection des utilisateurs qui concernent la machine courante
+    # -------------------------------------------------------------------------
+    - name: Sélectionner les utilisateurs de {{ inventory_hostname }}
+      ansible.builtin.set_fact:
+        host_users: "{{ lab_users | selectattr('host', 'equalto', inventory_hostname) | list }}"
+
+    # -------------------------------------------------------------------------
+    # 3. Groupe, utilisateur, clé publique
+    # -------------------------------------------------------------------------
+    - name: Créer le groupe correspondant
+      ansible.builtin.group:
+        name: "{{ item.group }}"
+        state: present
+      loop: "{{ host_users }}"
+      loop_control:
+        label: "{{ item.group }}"
+
+    - name: Créer l'utilisateur et l'affecter à son groupe
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        group: "{{ item.group }}"      # groupe principal
+        comment: "{{ item.comment }}"
+        shell: /bin/bash               # nécessaire pour se connecter en SSH
+        create_home: true
+        state: present
+      loop: "{{ host_users }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # En mode --check, au premier passage, ni la clé ni l'utilisateur n'existent
+    # encore : on ne dépose la clé que si elle a déjà été générée, et une erreur
+    # « utilisateur inconnu » est tolérée en simulation uniquement.
+    - name: Déposer la clé publique dans authorized_keys
+      ansible.posix.authorized_key:
+        user: "{{ item.name }}"
+        key: "{{ lookup('ansible.builtin.file', keys_dir ~ '/' ~ item.name ~ '.pub') }}"
+        state: present
+      loop: "{{ host_users }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: (keys_dir ~ '/' ~ item.name ~ '.pub') is file
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # -------------------------------------------------------------------------
+    # 4. Vérifications (ignorées en mode --check : rien n'est réellement créé)
+    # -------------------------------------------------------------------------
+    - name: Vérifier les utilisateurs (ignoré en mode --check)
+      when: not ansible_check_mode
+      block:
+        - name: Lire le groupe principal de l'utilisateur
+          ansible.builtin.command: id -gn {{ item.name }}
+          register: user_group
+          changed_when: false
+          loop: "{{ host_users }}"
+          loop_control:
+            label: "{{ item.name }}"
+
+        - name: Vérifier l'appartenance au groupe
+          ansible.builtin.assert:
+            that: item.stdout == item.item.group
+            success_msg: "{{ item.item.name }} appartient bien au groupe {{ item.item.group }}"
+            fail_msg: "{{ item.item.name }} est dans le groupe {{ item.stdout }} au lieu de {{ item.item.group }}"
+          loop: "{{ user_group.results }}"
+          loop_control:
+            label: "{{ item.item.name }}"
