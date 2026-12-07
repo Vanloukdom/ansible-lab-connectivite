@@ -232,6 +232,13 @@ ansible-playbook playbooks/playbook_setup.yml --syntax-check
 ```bash
 ansible-playbook playbooks/playbook_setup.yml --check --diff
 ```
+Résultat attendu, au premier passage :
+- `Créer le dossier /opt/startup` et `Copier demo.txt` sont `changed`, et le `--diff` montre `state: absent` → `state: directory`, puis le contenu du fichier ;
+- `Installer htop` est `ok` : **htop est déjà présent** dans les images Ubuntu Server ;
+- les 4 tâches de vérification sont `skipping` ;
+- le récapitulatif affiche `failed=0`.
+
+> **Pourquoi les vérifications sont ignorées en `--check` ?** En simulation, Ansible **annonce** ce qu'il ferait mais ne crée rien. Une vérification lancée juste après chercherait donc un fichier qui n'existe pas encore, et l'`assert` échouerait. Le playbook regroupe ses vérifications dans un `block` conditionné par `when: not ansible_check_mode`, la variable qu'Ansible met à `true` en mode simulation.
 
 ### Étape 2.5 : exécuter le playbook
 
@@ -386,7 +393,12 @@ play #3 (admin): ...          hosts (1): vm-admin
 ```bash
 ansible-playbook playbooks/playbook_cibles.yml --check --diff
 ```
-> En mode `--check`, nginx n'est pas réellement installé : les tâches `service` et `uri` peuvent donc échouer. C'est normal, seule l'exécution réelle fait foi.
+Résultat attendu, tant que nginx n'est pas encore installé :
+- `Installer nginx` est `changed` ;
+- la tâche `Arrêter la simulation si nginx n'est pas encore installé` termine la simulation pour `vm-applications` ;
+- le récapitulatif affiche `failed=0` pour les 3 machines.
+
+> En simulation, nginx n'est pas réellement installé : démarrer son service ou interroger sa page échouerait forcément. Le playbook arrête donc proprement la simulation pour cette machine avec `meta: end_host`. Une fois nginx installé, `--check` va jusqu'au bout et ne montre plus que les vrais écarts.
 
 ### Étape 4.6 : exécuter le playbook
 
@@ -490,7 +502,13 @@ sed -n '/vars:/,/tasks:/p' playbooks/playbook_users.yml
 ansible-playbook playbooks/playbook_users.yml --syntax-check
 ```
 
-### Étape 5.5 : exécuter le playbook
+### Étape 5.5 : simuler puis exécuter le playbook
+
+```bash
+ansible-playbook playbooks/playbook_users.yml --check
+```
+En simulation, `failed=0` : les clés ne sont pas générées, le dépôt de la clé est sauté tant qu'elle n'existe pas, et les vérifications sont `skipping`.
+
 
 ```bash
 ansible-playbook playbooks/playbook_users.yml
@@ -603,11 +621,13 @@ cat playbooks/playbook_nginx.yml
 | Redémarrer nginx | handler `service: restarted` | seulement si la page a changé |
 | Contrôler la page | `uri` + `assert` | requête HTTP depuis vm-admin |
 
-### Étape 6.5 : vérifier la syntaxe
+### Étape 6.5 : vérifier la syntaxe et simuler
 
 ```bash
 ansible-playbook playbooks/playbook_nginx.yml --syntax-check
+ansible-playbook playbooks/playbook_nginx.yml --check --diff
 ```
+En simulation, si nginx n'est pas encore installé, le playbook s'arrête proprement après la tâche d'installation (`meta: end_host`), avec `failed=0`. S'il est déjà installé (par la partie 4, par exemple), le `--diff` montre le contenu de la nouvelle page, et la vérification HTTP est `skipping`.
 
 ### Étape 6.6 : exécuter le playbook
 
@@ -718,6 +738,7 @@ make down      # supprime les 3 machines et libère la RAM du VPS
 | `Could not get lock /var/lib/apt/lists` | `unattended-upgrades` tourne au premier démarrage | Attendre 1-2 min et relancer |
 | `lscpu` affiche le CPU de l'hôte | Comportement des conteneurs | Utiliser `nproc` ou les facts |
 | `uri` échoue avec *Connection refused* | nginx pas encore démarré | Relancer le playbook ; vérifier avec `ansible applications -b -a "systemctl status nginx"` |
+| `assert` en échec avec `--check` (ancienne version du dépôt) | Vérification lancée sur un fichier que la simulation n'a pas créé | Mettre à jour le dépôt : les vérifications sont maintenant ignorées en `--check` (`when: not ansible_check_mode`) |
 | `couldn't resolve module/action 'ansible.posix.authorized_key'` | Collection absente | `ansible-galaxy collection install ansible.posix` |
 | `Permission denied (publickey)` avec une clé de `keys/` | Clé régénérée après un `rm` de `keys/` | Relancer `playbook_users.yml` pour déposer la nouvelle clé |
 | Page modifiée mais nginx pas redémarré | Le playbook a échoué avant le handler lors d'un passage précédent : au passage suivant, la page ne change plus, donc le handler n'est plus notifié | `ansible applications -b -a "systemctl restart nginx"`, et utiliser `--force-handlers` pour qu'un échec n'empêche pas les handlers déjà notifiés |
@@ -730,9 +751,9 @@ make down      # supprime les 3 machines et libère la RAM du VPS
 |---|---|
 | 0 | Infrastructure reproductible par script, conteneurs LXD, limites CPU/RAM, clés SSH ed25519 |
 | 1 | Inventaire INI et groupes imbriqués (`:children`), `ansible_connection=local`, modules `ping`, `command`, `shell`, `setup`, facts, `hostvars` / `groups`, templating Jinja2 |
-| 2 | Escalade de privilèges (`become`), modules `file`, `copy`, `apt`, `stat`, `assert`, mode simulation (`--check --diff`), idempotence |
+| 2 | Escalade de privilèges (`become`), modules `file`, `copy`, `apt`, `stat`, `assert`, mode simulation (`--check --diff`) et variable `ansible_check_mode`, `block` conditionnel, idempotence |
 | 3 | `gather_facts`, filtre `default()`, précédence des variables, `set_fact`, module `template`, `delegate_to` / `run_once` |
-| 4 | Plusieurs plays dans un playbook, ciblage par groupe (`hosts:`), `--list-hosts`, modules `service`, `user`, `uri`, `become` au niveau du play ou de la tâche, alternative avec `when` |
+| 4 | Plusieurs plays dans un playbook, ciblage par groupe (`hosts:`), `--list-hosts`, `meta: end_host`, modules `service`, `user`, `uri`, `become` au niveau du play ou de la tâche, alternative avec `when` |
 | 5 | Bloc `vars:` et listes de dictionnaires, filtre `selectattr`, `loop` / `loop_control`, modules `group`, `user`, `ansible.posix.authorized_key`, lookup `file`, `command` + `creates:` (idempotence), collections Ansible |
 | 6 | `group_vars/`, module `template` (Jinja2 → HTML), `copy` avec `remote_src` et `force: false`, handlers (`notify`, `meta: flush_handlers`, `restarted` vs `reloaded`), `stat` + `selectattr`, `uri` avec `return_content`, `-e` pour surcharger une variable |
 

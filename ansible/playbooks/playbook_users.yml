@@ -92,6 +92,9 @@
       loop_control:
         label: "{{ item.name }}"
 
+    # En mode --check, au premier passage, ni la clé ni l'utilisateur n'existent
+    # encore : on ne dépose la clé que si elle a déjà été générée, et une erreur
+    # « utilisateur inconnu » est tolérée en simulation uniquement.
     - name: Déposer la clé publique dans authorized_keys
       ansible.posix.authorized_key:
         user: "{{ item.name }}"
@@ -100,23 +103,28 @@
       loop: "{{ host_users }}"
       loop_control:
         label: "{{ item.name }}"
+      when: (keys_dir ~ '/' ~ item.name ~ '.pub') is file
+      ignore_errors: "{{ ansible_check_mode }}"
 
     # -------------------------------------------------------------------------
-    # 4. Vérifications
+    # 4. Vérifications (ignorées en mode --check : rien n'est réellement créé)
     # -------------------------------------------------------------------------
-    - name: Lire le groupe principal de l'utilisateur
-      ansible.builtin.command: id -gn {{ item.name }}
-      register: user_group
-      changed_when: false
-      loop: "{{ host_users }}"
-      loop_control:
-        label: "{{ item.name }}"
+    - name: Vérifier les utilisateurs (ignoré en mode --check)
+      when: not ansible_check_mode
+      block:
+        - name: Lire le groupe principal de l'utilisateur
+          ansible.builtin.command: id -gn {{ item.name }}
+          register: user_group
+          changed_when: false
+          loop: "{{ host_users }}"
+          loop_control:
+            label: "{{ item.name }}"
 
-    - name: Vérifier l'appartenance au groupe
-      ansible.builtin.assert:
-        that: item.stdout == item.item.group
-        success_msg: "{{ item.item.name }} appartient bien au groupe {{ item.item.group }}"
-        fail_msg: "{{ item.item.name }} est dans le groupe {{ item.stdout }} au lieu de {{ item.item.group }}"
-      loop: "{{ user_group.results }}"
-      loop_control:
-        label: "{{ item.item.name }}"
+        - name: Vérifier l'appartenance au groupe
+          ansible.builtin.assert:
+            that: item.stdout == item.item.group
+            success_msg: "{{ item.item.name }} appartient bien au groupe {{ item.item.group }}"
+            fail_msg: "{{ item.item.name }} est dans le groupe {{ item.stdout }} au lieu de {{ item.item.group }}"
+          loop: "{{ user_group.results }}"
+          loop_control:
+            label: "{{ item.item.name }}"

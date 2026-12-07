@@ -33,6 +33,14 @@
         state: present
         update_cache: true
         cache_valid_time: 3600
+      register: nginx_pkg
+
+    # En mode --check, nginx n'est pas réellement installé : /var/www/html et le
+    # service n'existent pas encore, les tâches suivantes échoueraient.
+    # On arrête proprement la simulation pour cette machine.
+    - name: Arrêter la simulation si nginx n'est pas encore installé
+      ansible.builtin.meta: end_host
+      when: ansible_check_mode and nginx_pkg is changed
 
     - name: Démarrer nginx et l'activer au démarrage
       ansible.builtin.service:
@@ -85,23 +93,27 @@
       ansible.builtin.meta: flush_handlers
 
     # -------------------------------------------------------------------------
-    # 4. Vérification HTTP depuis vm-admin
+    # 4. Vérification HTTP depuis vm-admin (ignorée en mode --check : en
+    #    simulation, la nouvelle page n'est pas réellement déployée)
     # -------------------------------------------------------------------------
-    - name: Récupérer la page d'accueil en HTTP
-      ansible.builtin.uri:
-        url: "http://{{ inventory_hostname }}/"
-        return_content: true
-      register: homepage
-      delegate_to: localhost
-      become: false
+    - name: Vérifier la page servie (ignoré en mode --check)
+      when: not ansible_check_mode
+      block:
+        - name: Récupérer la page d'accueil en HTTP
+          ansible.builtin.uri:
+            url: "http://{{ inventory_hostname }}/"
+            return_content: true
+          register: homepage
+          delegate_to: localhost
+          become: false
 
-    - name: Vérifier le contenu de la page
-      ansible.builtin.assert:
-        that:
-          - inventory_hostname in homepage.content
-          - nginx_env in homepage.content
-        success_msg: "La page affiche bien « {{ inventory_hostname }} » et l'environnement « {{ nginx_env }} »"
-        fail_msg: "La page servie ne contient pas les informations attendues"
+        - name: Vérifier le contenu de la page
+          ansible.builtin.assert:
+            that:
+              - inventory_hostname in homepage.content
+              - nginx_env in homepage.content
+            success_msg: "La page affiche bien « {{ inventory_hostname }} » et l'environnement « {{ nginx_env }} »"
+            fail_msg: "La page servie ne contient pas les informations attendues"
 
   handlers:
     # Un handler ne s'exécute que si une tâche qui le notifie renvoie « changed ».

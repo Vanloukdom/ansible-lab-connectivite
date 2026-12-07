@@ -26,6 +26,13 @@
         state: present
         update_cache: true
         cache_valid_time: 3600
+      register: nginx_pkg
+
+    # En mode --check, nginx n'est pas réellement installé : les tâches suivantes
+    # (service, test HTTP) échoueraient. On arrête proprement la simulation ici.
+    - name: Arrêter la simulation si nginx n'est pas encore installé
+      ansible.builtin.meta: end_host
+      when: ansible_check_mode and nginx_pkg is changed
 
     - name: Démarrer nginx et l'activer au démarrage
       ansible.builtin.service:
@@ -39,6 +46,7 @@
         status_code: 200
       delegate_to: localhost
       become: false
+      when: not ansible_check_mode
 
 # -----------------------------------------------------------------------------
 - name: Serveur de bases de données — créer l'utilisateur backup

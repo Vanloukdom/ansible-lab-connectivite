@@ -42,27 +42,32 @@
         cache_valid_time: 3600      # ne rafraîchit le cache apt que s'il a plus d'1 h
 
     # ---------------------------------------------------------------------------
-    # Vérifications : le playbook prouve lui-même que le résultat est conforme
+    # Vérifications : le playbook prouve lui-même que le résultat est conforme.
+    # Ignorées en mode --check : en simulation, rien n'est réellement créé,
+    # il n'y a donc rien à vérifier.
     # ---------------------------------------------------------------------------
-    - name: Lire les métadonnées de demo.txt
-      ansible.builtin.stat:
-        path: "{{ startup_dir }}/demo.txt"
-      register: demo_file
+    - name: Vérifier le résultat (ignoré en mode --check)
+      when: not ansible_check_mode
+      block:
+        - name: Lire les métadonnées de demo.txt
+          ansible.builtin.stat:
+            path: "{{ startup_dir }}/demo.txt"
+          register: demo_file
 
-    - name: Vérifier le fichier et ses permissions
-      ansible.builtin.assert:
-        that:
-          - demo_file.stat.exists
-          - demo_file.stat.mode == "0600"
-          - demo_file.stat.pw_name == "root"
-        success_msg: "demo.txt présent, propriétaire root, permissions 0600"
-        fail_msg: "demo.txt absent ou permissions incorrectes"
+        - name: Vérifier le fichier et ses permissions
+          ansible.builtin.assert:
+            that:
+              - demo_file.stat.exists
+              - demo_file.stat.mode == "0600"
+              - demo_file.stat.pw_name == "root"
+            success_msg: "demo.txt présent, propriétaire root, permissions 0600"
+            fail_msg: "demo.txt absent ou permissions incorrectes"
 
-    - name: Vérifier que htop est installé
-      ansible.builtin.command: htop --version
-      register: htop_version
-      changed_when: false
+        - name: Vérifier que htop est installé
+          ansible.builtin.command: htop --version
+          register: htop_version
+          changed_when: false
 
-    - name: Afficher la version de htop
-      ansible.builtin.debug:
-        msg: "{{ htop_version.stdout_lines | first }}"
+        - name: Afficher la version de htop
+          ansible.builtin.debug:
+            msg: "{{ htop_version.stdout_lines | first }}"
