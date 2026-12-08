@@ -7,3 +7,5 @@ je travail sur Ansible
 je souhaite configuerer Nginx sur mes serveurs distants
 
 je souhaite ajouter les tags pour les installations des versions précises sur mon serveurs
+
+Merci pour votre Attention
